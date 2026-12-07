@@ -3,6 +3,7 @@
 # Index
 
 * [Building](#building)
+* [Launch configuration reference](docs/options.md)
 
 ## Building
 

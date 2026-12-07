@@ -179,6 +179,10 @@ bool WpeWebKitConfig::initExtensionDir()
     if (m_launchConfig->enableFireboltExtension() && !m_launchConfig->fireboltEndpoint().empty())
         extensions.insert("libFireboltExtension.so");
 
+    // badger extension enabled based on config
+    if (m_launchConfig->enableBadger())
+        extensions.insert("libBadgerExtension.so");
+
     std::string extDirectory = m_launchConfig->runtimeDir() + "/wpewebkit/extensions";
 
     // symlink the extensions
