@@ -179,6 +179,10 @@ bool WpeWebKitConfig::initExtensionDir()
     if (m_launchConfig->enableFireboltExtension() && !m_launchConfig->fireboltEndpoint().empty())
         extensions.insert("libFireboltExtension.so");
 
+    // badger extension enabled based on config
+    if (m_launchConfig->enableBadger())
+        extensions.insert("libBadgerExtension.so");
+
     std::string extDirectory = m_launchConfig->runtimeDir() + "/wpewebkit/extensions";
 
     // symlink the extensions
@@ -405,6 +409,7 @@ bool WpeWebKitConfig::setRialtoEnvironment() const
         "libgstaudiomixer.so",
         "libgstgio.so",
         "libgstinterleave.so",
+        "libgstlibav.so",
     };
 
     for (const std::string &pluginFileName : plugins)
@@ -416,6 +421,7 @@ bool WpeWebKitConfig::setRialtoEnvironment() const
         {
             g_warning("failed to find gst plugin '%s'",
                       pluginFileName.c_str());
+            continue;
         }
 
         fs::create_symlink(sysPath, newPath, ec);
