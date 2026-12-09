@@ -39,7 +39,7 @@ cd Thunder
 git checkout $THUNDER_COMMIT_SHA
 cd ..
 
-git clone --branch main https://github.com/rdkcentral/entservices-apis.git
+git clone --branch develop https://github.com/rdkcentral/entservices-apis.git
 
 git clone --branch 2.1.7 https://github.com/rdkcentral/entservices-testframework.git
 
