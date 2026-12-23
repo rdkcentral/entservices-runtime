@@ -103,18 +103,33 @@ std::string findLibrary(const std::string& runtimeDir, const std::string& fileNa
     return {};
 }
 
+int getIntFromVar(const char *varName, int value) {
+    const char *env = g_getenv(varName);
+    if(env && *env) {
+        int parsed = 0;
+        if(sscanf(env, "%d", &parsed) > 0) {
+            g_message(">%s = \"%s\"", varName, env);
+            return parsed;
+        }
+    }
+    g_message(" %s = \"%d\"", varName, value);
+    return value;
+}
+
 } // namespace
 
 WpeWebKitConfig::WpeWebKitConfig(const std::shared_ptr<const LaunchConfigInterface> &launchConfig)
     : m_launchConfig(launchConfig)
 {
     initExtensionDir();
+}
 
+void WpeWebKitConfig::updateMemoryLimits() {
     // memory limits for WPE are based on cgroup limits so read that first
-    unsigned long totalLimitMb = readLimits("/sys/fs/cgroup/memory/memory.limit_in_bytes", 200);
+    unsigned long totalLimitMbFromCGroup = readLimits("/sys/fs/cgroup/memory/memory.limit_in_bytes", 200);
+    unsigned long totalLimitMb = getIntFromVar("WPE_RAM_SIZE", totalLimitMbFromCGroup);
 
-    m_memLimits.networkProcessLimitMB = 50;
-    m_memLimits.webProcessLimitMB = totalLimitMb - m_memLimits.networkProcessLimitMB;
+    m_memLimits.networkProcessLimitMB = getIntFromVar("WPE_NETWORK_PROCESS_LIMIT", 50);
     m_memLimits.networkProcessPollIntervalSec = 5.0; // Check memory usage every 5 sec
     m_memLimits.pollIntervalSec = 1.0; // Check memory usage every 1 sec
 
@@ -122,8 +137,14 @@ WpeWebKitConfig::WpeWebKitConfig(const std::shared_ptr<const LaunchConfigInterfa
     {
         // Currently there is only one use case for service workers. With other use cases,
         // the service worker typical mem usage may need to become configurable
-        m_memLimits.serviceWorkerWebProcessLimitMB = 100;
-        m_memLimits.webProcessLimitMB -= m_memLimits.serviceWorkerWebProcessLimitMB;
+        m_memLimits.serviceWorkerWebProcessLimitMB = getIntFromVar("WPE_SERVICE_WORKER_PROCESS_LIMIT", 100);
+        m_memLimits.webProcessLimitMB = getIntFromVar("WPE_WEB_PROCESS_LIMIT",
+            totalLimitMb - m_memLimits.networkProcessLimitMB - m_memLimits.serviceWorkerWebProcessLimitMB);
+    }
+    else
+    {
+        m_memLimits.webProcessLimitMB = getIntFromVar("WPE_WEB_PROCESS_LIMIT",
+            totalLimitMb - m_memLimits.networkProcessLimitMB);
     }
 
     // Sanity check that there is no overflow error
@@ -481,7 +502,7 @@ bool WpeWebKitConfig::setRialtoEnvironment() const
     Sets the environment variables used by WPE based on the launch config.
 
  */
-void WpeWebKitConfig::setEnvironment() const
+void WpeWebKitConfig::setEnvironment()
 {
     g_info("creating wpewebkit environment");
 
@@ -536,30 +557,6 @@ void WpeWebKitConfig::setEnvironment() const
 
         // disable persistent gstreamer cache - instead put it in /tmp
         setEnvVar("GST_REGISTRY", "/tmp/gstreamer-registry.bin", false);
-    }
-
-    // memory limits
-    {
-        char buffer[128];
-        snprintf(buffer, sizeof(buffer), "%luM",
-                 m_memLimits.networkProcessLimitMB + m_memLimits.webProcessLimitMB +
-                 m_memLimits.serviceWorkerWebProcessLimitMB);
-        setEnvVar("WPE_RAM_SIZE", buffer, false);
-
-        if (WpeWebKitUtils::webkitVersion() < VersionNumber(2, 38, 0))
-        {
-            snprintf(buffer, sizeof(buffer),
-                     "wpenetworkprocess:%lum,wpewebprocess:%lum",
-                     m_memLimits.networkProcessLimitMB, m_memLimits.webProcessLimitMB);
-            setEnvVar("WPE_POLL_MAX_MEMORY", buffer, false);
-        }
-        else
-        {
-            // WPE WebKit 2.38 has different defaults than 2.28, so let's set
-            // this envvar to make default buffer sizes consistent across versions
-            // Please note that apps are still able to override that
-            setEnvVar("MSE_MAX_BUFFER_SIZE", "v:30m,a:3m,t:1m", false);
-        }
     }
 
     // GPU-memory-based memory pressure mechanism setup
@@ -622,6 +619,32 @@ void WpeWebKitConfig::setEnvironment() const
     for (const auto& kv : envVars)
     {
         setEnvVar(kv.first.c_str(), kv.second.c_str(), true);
+    }
+
+    updateMemoryLimits();
+
+    // memory limits
+    {
+        char buffer[128];
+        snprintf(buffer, sizeof(buffer), "%luM",
+                 m_memLimits.networkProcessLimitMB + m_memLimits.webProcessLimitMB +
+                 m_memLimits.serviceWorkerWebProcessLimitMB);
+        setEnvVar("WPE_RAM_SIZE", buffer, false);
+
+        if (WpeWebKitUtils::webkitVersion() < VersionNumber(2, 38, 0))
+        {
+            snprintf(buffer, sizeof(buffer),
+                     "wpenetworkprocess:%lum,wpewebprocess:%lum",
+                     m_memLimits.networkProcessLimitMB, m_memLimits.webProcessLimitMB);
+            setEnvVar("WPE_POLL_MAX_MEMORY", buffer, false);
+        }
+        else
+        {
+            // WPE WebKit 2.38 has different defaults than 2.28, so let's set
+            // this envvar to make default buffer sizes consistent across versions
+            // Please note that apps are still able to override that
+            setEnvVar("MSE_MAX_BUFFER_SIZE", "v:30m,a:3m,t:1m", false);
+        }
     }
 }
 
