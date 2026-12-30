@@ -41,7 +41,7 @@ public:
     explicit WpeWebKitConfig(const std::shared_ptr<const LaunchConfigInterface> &launchConfig);
     ~WpeWebKitConfig();
 
-    void setEnvironment() const;
+    void setEnvironment();
 
     std::vector<std::string> userScripts() const;
     std::vector<std::string> userStyleSheets() const;
@@ -127,7 +127,7 @@ public:
     {
         return m_launchConfig->fireboltEndpoint();
     }
-    
+
     inline bool enableFireboltExtension() const
     {
         return m_launchConfig->enableFireboltExtension();
@@ -145,6 +145,8 @@ private:
     void setGStreamerEnvironment() const;
 
     bool setRialtoEnvironment() const;
+
+    void updateMemoryLimits();
 
 private:
     std::shared_ptr<const LaunchConfigInterface> m_launchConfig;
