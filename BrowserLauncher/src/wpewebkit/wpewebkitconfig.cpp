@@ -410,6 +410,9 @@ bool WpeWebKitConfig::setRialtoEnvironment() const
         "libgstgio.so",
         "libgstinterleave.so",
         "libgstlibav.so",
+        "libgstsmoothstreaming.so",
+        "libgstmpegtsdemux.so",
+        "libgstdash.so",
     };
 
     for (const std::string &pluginFileName : plugins)
