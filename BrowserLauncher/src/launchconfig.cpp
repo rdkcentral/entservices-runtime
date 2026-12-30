@@ -116,12 +116,12 @@ namespace
     // A helper utility, converts a string value to the type of launch option.
     // It is probably full of subtle bugs, use with caution.
     template <typename T>
-    T processOption(const std::string& val)
+    T processOption(const std::string& val, bool strict = true, bool invert = false)
     {
+        auto _compare = strict ? strcmp : g_ascii_strcasecmp;
         if constexpr (std::is_same_v<T, bool>)
         {
-            return (val.empty() || val == "false" || val == "0")
-                ?  false : true;
+            return (val.empty() || (_compare(val.c_str(), "false") == 0) || (val == "0")) == invert;
         }
         else if constexpr (std::is_same_v<T, LocalFilePath>)
         {
@@ -143,7 +143,7 @@ namespace
             std::stringstream ss { val };
             while (std::getline(ss, token, ';'))
             {
-                auto fullPath = processOption<LocalFilePath>(token);
+                auto fullPath = processOption<LocalFilePath>(token, strict);
                 if (!fullPath.empty())
                     result.emplace_back(std::move(fullPath));
             }
@@ -152,11 +152,11 @@ namespace
         else if constexpr (std::is_same_v<T, LoadFailurePolicy>)
         {
             auto result = LoadFailurePolicy::Terminate;
-            if (val == "terminate")
+            if (_compare(val.c_str(), "terminate") == 0)
                 result = LoadFailurePolicy::Terminate;
-            else if (val == "display")
+            else if (_compare(val.c_str(), "display") == 0)
                 result = LoadFailurePolicy::Display;
-            else if (val == "ignore")
+            else if (_compare(val.c_str(), "ignore") == 0)
                 result = LoadFailurePolicy::Ignore;
             return result;
         }
@@ -190,8 +190,62 @@ namespace
         return homePrivateSizeBytes;
     }
 
-}  // namespace
+    enum key_match_e {
+        MATCH_POSITIVE  = 0,
+        MATCH_NEGATIVE  = 1,
+        MATCH_NONE      = 2
+    };
 
+    key_match_e matchKey(const std::string &key, const std::string &var, bool strict, bool keyFlag = true)
+    {
+        auto ret = MATCH_NONE;
+        if (strict)
+        {
+            return ( key == var ) ? MATCH_POSITIVE : MATCH_NONE;
+        }
+        else if (g_ascii_strcasecmp(key.c_str(), var.c_str()) == 0)
+        {
+            ret = MATCH_POSITIVE;
+        }
+        else if (g_ascii_strncasecmp(key.c_str(), "enable", 6) == 0)
+        {
+            if (keyFlag)
+            {
+                ret = matchKey(key.substr(6), var, strict, false);
+            }
+        }
+        else if (g_ascii_strncasecmp(key.c_str(), "disable", 7) == 0)
+        {
+            if (keyFlag)
+            {
+                ret = matchKey(key.substr(7), var, strict, false);
+                if (ret == MATCH_POSITIVE)
+                {
+                    ret = MATCH_NEGATIVE;
+                }
+                else if (ret == MATCH_NEGATIVE)
+                {
+                    ret = MATCH_POSITIVE;
+                }
+            }
+        }
+        else if (g_ascii_strncasecmp(var.c_str(), "enable", 6) == 0)
+        {
+            if (g_ascii_strcasecmp(key.c_str(), var.c_str()+6) == 0)
+            {
+                ret = MATCH_POSITIVE;
+            }
+        }
+        else if (g_ascii_strncasecmp(var.c_str(), "disable", 7) == 0)
+        {
+            if (g_ascii_strcasecmp(key.c_str(), var.c_str()+7) == 0)
+            {
+                ret = MATCH_NEGATIVE;
+            }
+        }
+        return ret;
+    }
+}  // namespace
 
 LaunchConfig::LaunchConfig(const std::string &configPath)
 {
@@ -231,7 +285,6 @@ LaunchConfig::LaunchConfig(const std::string &configPath)
                 {
                     g_message("Unknown option: %s", key.c_str());
                 }
-#undef HANDLE_RDK_CONFIG_OPTION
             }
         }
 
@@ -350,13 +403,14 @@ void LaunchConfig::applyCmdLineOptions(std::map<std::string, std::string> option
     normalizeQuotas();
 }
 
-void LaunchConfig::applyOption(const std::string& key, const std::string& val)
+void LaunchConfig::applyOption(const std::string& key, const std::string& val, bool strict)
 {
-#define HANDLE_RDK_CONFIG_OPTION(type_, name_, init_, help_)        \
-    if (key == #name_)                                              \
-    {                                                               \
-        m_##name_ = processOption<type_>(val);                      \
-    }                                                               \
+    key_match_e match = MATCH_NONE;
+#define HANDLE_RDK_CONFIG_OPTION(type_, name_, init_, help_)                    \
+    if ((match = matchKey(key, #name_, strict)) != MATCH_NONE)                  \
+    {                                                                           \
+        m_##name_ = processOption<type_>(val, strict, match == MATCH_NEGATIVE); \
+    }                                                                           \
     else
 
     FOR_EACH_RDK_CONFIG_OPTION(HANDLE_RDK_CONFIG_OPTION)
@@ -364,6 +418,22 @@ void LaunchConfig::applyOption(const std::string& key, const std::string& val)
         g_message("Unknown option: %s", key.c_str());
     }
 #undef HANDLE_RDK_CONFIG_OPTION
+}
+
+std::string stringify(const json &j)
+{
+    if (j.is_string())
+    {
+        return j.get<std::string>();
+    }
+    else if (j.is_number() && j == 0)
+    {
+        return "0";
+    }
+    else
+    {
+        return j.dump();
+    }
 }
 
 // The override blobs the container environment carries, as defined by
@@ -379,23 +449,49 @@ void LaunchConfig::applyConfigOverrides(const char* source, const std::string& o
     }
 
     g_message("Applying overrides from %s", source);
-    for (auto& [key, val] : config.items())
+
+    if (config.contains("options"))
     {
-        if (!val.is_string())
+        auto options = config["options"];
+        for (auto& [key, val] : options.items())
         {
-            if (!val.is_primitive() || val.is_null())
+            if (!val.is_string())
             {
-                g_warning("Option %s in %s is not a value, ignoring", key.c_str(), source);
+                if (!val.is_primitive() || val.is_null())
+                {
+                    g_warning("Option %s in %s is not a value, ignoring", key.c_str(), source);
+                    continue;
+                }
+                g_message("Option %s in %s is not a string, converting", key.c_str(), source);
+            }
+
+            applyOption(key, stringify(val), false);
+        }
+    }
+    else
+    {
+        g_message("No options in %s", source);
+    }
+
+    if (config.contains("envs"))
+    {
+        auto envs = config["envs"];
+        for (auto& [key, val] : envs.items())
+        {
+            if (!val.is_string())
+            {
+                g_warning("Env %s in %s is not a string, ignoring", key.c_str(), source);
                 continue;
             }
-            g_warning("Option %s in %s is not a string, converting", key.c_str(), source);
-        }
 
-        std::string val_str = val.is_string() ? val.get<std::string>()
-                            : (val.is_number() && val == 0) ? "0"
-                            : val.dump();
-        applyOption(key, val_str);
+            m_browserEnvs[key] = stringify(val);
+        }
     }
+    else
+    {
+        g_message("No envs in %s", source);
+    }
+
     normalizeQuotas();
 }
 

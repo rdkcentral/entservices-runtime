@@ -56,7 +56,7 @@ public:
     void printConfig() const;
 
 private:
-    void applyOption(const std::string& key, const std::string& val);
+    void applyOption(const std::string& key, const std::string& val, bool strict = true);
     void normalizeQuotas();
 
     int estimateLocalStorageQuota() const;
